@@ -150,7 +150,13 @@ jobs:
           set -eu
           apk="$(find apks/Manager -type f -name '*.apk' | head -n 1)"
           test -n "$apk"
-          python3 split_apk_by_arch.py             -i "$apk"             -o apks/split             -K "$SIGN_KEYSTORE_FILE"             -A "$SIGN_KEY_ALIAS"             -P "$SIGN_KEYSTORE_PASSWORD"             -S "$SIGN_KEY_PASSWORD"
+          python3 split_apk_by_arch.py \
+            -i "$apk" \
+            -o apks/split \
+            -K "$SIGN_KEYSTORE_FILE" \
+            -A "$SIGN_KEY_ALIAS" \
+            -P "$SIGN_KEYSTORE_PASSWORD" \
+            -S "$SIGN_KEY_PASSWORD"
           # Each split APK must carry exactly one architecture.
           for split in apks/split/*.apk; do
             echo "-- $split"
