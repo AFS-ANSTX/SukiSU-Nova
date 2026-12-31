@@ -98,7 +98,7 @@ jobs:
                   --target="$triple" --release
                 ;;
               *)
-                cargo build --package ksuinit --target="$triple" --release
+                cargo +stable build --package ksuinit --target="$triple" --release
                 ;;
             esac
 

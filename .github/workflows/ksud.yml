@@ -152,7 +152,7 @@ jobs:
               --manifest-path ./userspace/ksud/Cargo.toml
           else
             source .github/scripts/setup-rust-build.sh "${{ matrix.target }}" 26
-            cargo build --target "$TRIPLE" --release \
+            cargo +stable build --target "$TRIPLE" --release \
               --manifest-path ./userspace/ksud/Cargo.toml
           fi
 
