@@ -48,6 +48,14 @@ jobs:
           ndk-version: r26d
           add-to-path: false
 
+      # riscv64 clang and its compiler-rt builtins only ship in NDK r27+.
+      - name: Setup Android NDK for riscv64
+        uses: nttld/setup-ndk@v1
+        id: setup-ndk-riscv
+        with:
+          ndk-version: r27c
+          add-to-path: false
+
       - name: Check toolchain
         env:
           ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
@@ -86,6 +94,9 @@ jobs:
             read -r triple api artifact abi <<<"$spec"
             echo "=== ${triple} (API ${api}) ==="
 
+            if [ "$triple" = riscv64-linux-android ]; then
+              export ANDROID_NDK_HOME="${{ steps.setup-ndk-riscv.outputs.ndk-path }}"
+            fi
             source .github/scripts/setup-rust-build.sh "$triple" "$api"
             builtins="$($CLANG_PATH --print-resource-dir)/lib/linux/libclang_rt.builtins-${abi}-android.a"
             test -f "$builtins"
