@@ -167,8 +167,9 @@ jobs:
         run: |
           set -eux
           bash "${GITHUB_WORKSPACE}/.github/scripts/ci/setup-android-sdk.sh" \
-            "platforms;android-37" "build-tools;37.0.0" \
-            "ndk;30.0.16248370" "cmake;3.22.1" "platform-tools"
+            "platforms;android-37.0" "platforms;android-37.2" \
+            "build-tools;37.0.0" "ndk;30.0.16248370" \
+            "cmake;3.22.1" "platform-tools"
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370" >> "$GITHUB_ENV"
 
       - name: Setup Gradle
