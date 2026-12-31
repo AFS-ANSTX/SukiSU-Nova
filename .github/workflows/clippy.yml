@@ -32,8 +32,6 @@ on:
 
 env:
   RUSTFLAGS: '-Dwarnings'
-  CARGO_HOME: /ci/tools/cargo
-  RUSTUP_HOME: /usr/local/rustup
   # Cap per-job parallelism: several job containers run at once.
   CARGO_BUILD_JOBS: "6"
 
@@ -42,19 +40,36 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        env:
-          TOKEN: ${{ secrets.CHECKOUT_TOKEN || vars.CHECKOUT_TOKEN || secrets.GITHUB_TOKEN }}
-        run: /ci/tools/bin/ci-checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+
+      - name: Setup Android NDK
+        uses: nttld/setup-ndk@v1
+        id: setup-ndk
+        with:
+          ndk-version: r26d
+          add-to-path: false
 
       - name: Check toolchain
+        env:
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
         run: |
           set -eux
           cargo --version
           cargo clippy --version
-          rustup target list --installed
+          rustup target list --installed || true
           "${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" --version | head -1
 
       - name: Run clippy
+        env:
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
         run: |
           set -eux
           # Same targets ksud is built for, except riscv64: that one needs

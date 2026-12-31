@@ -65,9 +65,9 @@ jobs:
 
     steps:
       - name: Checkout
-        env:
-          TOKEN: ${{ secrets.CHECKOUT_TOKEN || vars.CHECKOUT_TOKEN || secrets.GITHUB_TOKEN }}
-        run: /ci/tools/bin/ci-checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Pick make parallelism
         run: |
@@ -127,11 +127,10 @@ jobs:
           cp "${OUT_DIR}/${KMI}_kernelsu.ko" "${GITHUB_WORKSPACE}/out/${KMI}_kernelsu.ko"
 
       - name: Upload kernelsu.ko artifact
-        run: |
-          set -eux
-          . "${GITHUB_WORKSPACE}/.github/scripts/ci/common.sh"
-          ci_artifact_put "aarch64-${KMI}-lkm" \
-            "${GITHUB_WORKSPACE}/out/aarch64/${KMI}_kernelsu.ko"
+        uses: actions/upload-artifact@v4
+        with:
+          name: aarch64-${{ inputs.kmi }}-lkm
+          path: out/aarch64/${{ inputs.kmi }}_kernelsu.ko
 
       - name: Build kernelsu.ko for x64
         run: |
@@ -222,11 +221,10 @@ jobs:
           echo "Size after stripping: $(du -h "${OUT_DIR}/${KMI}_kernelsu.ko" | cut -f1)"
 
       - name: Upload x64 kernelsu.ko artifact
-        run: |
-          set -eux
-          . "${GITHUB_WORKSPACE}/.github/scripts/ci/common.sh"
-          ci_artifact_put "x86_64-${KMI}-lkm" \
-            "${GITHUB_WORKSPACE}/out/x86_64/${KMI}_kernelsu.ko"
+        uses: actions/upload-artifact@v4
+        with:
+          name: x86_64-${{ inputs.kmi }}-lkm
+          path: out/x86_64/${{ inputs.kmi }}_kernelsu.ko
 
       # The job summary links straight at the Codeberg release ci_artifact_put
       # wrote; nothing is copied back to Forgejo.

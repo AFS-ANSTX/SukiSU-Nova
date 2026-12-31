@@ -29,17 +29,15 @@ permissions:
   checks: write
 
 env:
-  RUSTUP_HOME: /usr/local/rustup
-  CARGO_HOME: /ci/tools/cargo
 
 jobs:
   format:
-    runs-on: rust
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        env:
-          TOKEN: ${{ secrets.CHECKOUT_TOKEN || vars.CHECKOUT_TOKEN || secrets.GITHUB_TOKEN }}
-        run: /ci/tools/bin/ci-checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Check toolchain
         run: |

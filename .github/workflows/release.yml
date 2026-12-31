@@ -25,9 +25,9 @@ jobs:
       version_code: ${{ steps.version.outputs.version_code }}
     steps:
       - name: Checkout
-        env:
-          TOKEN: ${{ secrets.CHECKOUT_TOKEN || vars.CHECKOUT_TOKEN || secrets.GITHUB_TOKEN }}
-        run: /ci/tools/bin/ci-checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Calculate version code
         id: version
@@ -108,9 +108,9 @@ jobs:
       CODEBERG_ARTIFACT_TOKEN: ${{ secrets.CODEBERG_ARTIFACT_TOKEN || secrets.CODEBERG_TOKEN }}
     steps:
       - name: Checkout
-        env:
-          TOKEN: ${{ secrets.CHECKOUT_TOKEN || vars.CHECKOUT_TOKEN || secrets.GITHUB_TOKEN }}
-        run: /ci/tools/bin/ci-checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Provide node and the action sources
         run: |
@@ -118,18 +118,7 @@ jobs:
           . "${GITHUB_WORKSPACE}/.github/scripts/ci/common.sh"
           ci_provide_node
       - name: Download the build artifacts
-        id: download_build
-        continue-on-error: true
-        env:
-          TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -eux
-          . "${GITHUB_WORKSPACE}/.github/scripts/ci/common.sh"
-          ci_download_all_artifacts "${GITHUB_WORKSPACE}/artifacts"
-
-      - name: Download the build artifacts (Forgejo fallback)
-        if: steps.download_build.outcome == 'failure'
-        uses: ./.ci-actions/download-artifact
+        uses: actions/download-artifact@v4
         with:
           path: artifacts
 
@@ -238,11 +227,11 @@ jobs:
           BRANCH: ${{ github.ref_name }}
         run: bash .github/scripts/ci/telegram-upload.sh
 
-      - name: Store the release bundle for LAN handoff
-        run: |
-          set -eux
-          . "${GITHUB_WORKSPACE}/.github/scripts/ci/common.sh"
-          ci_artifact_put release "${GITHUB_WORKSPACE}/release/"
+      - name: Upload release bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-bundle
+          path: release/
 
   # A tag push publishes every release file as an asset of the tag's Codeberg
   # release: the kernel modules, ksud, ksuinit and the manager APK. Asset names
@@ -264,9 +253,9 @@ jobs:
       # The release step calls .github/scripts/ci/forgejo-release.sh, so this job
       # needs the tree as well; it used to be one inline curl block.
       - name: Checkout
-        env:
-          TOKEN: ${{ secrets.CHECKOUT_TOKEN || vars.CHECKOUT_TOKEN || secrets.GITHUB_TOKEN }}
-        run: /ci/tools/bin/ci-checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       # Nothing is uploaded here any more: the files are Codeberg release
       # assets, so this job only points the Forgejo release page at them.

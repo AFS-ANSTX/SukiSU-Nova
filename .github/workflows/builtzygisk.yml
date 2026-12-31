@@ -25,21 +25,14 @@ jobs:
     name: builtzygisk
     runs-on: ${{ inputs.os }}
     env:
-      GRADLE_USER_HOME: /ci/tools/gradle
       # The persistent cargo home, prewarmed with zygiskd's crate set by
       # scripts/host/seed-cargo-cache.sh. The build itself is offline (below),
       # so it never touches static.crates.io, whose TLS connections this tunnel
       # cuts mid-handshake. A BuiltZygisk dependency change means re-running
       # that host script, not rebuilding the image.
-      CARGO_HOME: /ci/tools/cargo
-      CARGO_NET_OFFLINE: "true"
-      RUSTUP_HOME: /usr/local/rustup
       # zygiskd is built with -Z, so cargo must run on nightly; this toolchain
       # also carries rust-src in the image.
       RUSTUP_TOOLCHAIN: nightly-2026-09-23
-      ANDROID_SDK_ROOT: /opt/android-sdk
-      ANDROID_HOME: /opt/android-sdk
-      ANDROID_NDK_HOME: /opt/android-sdk/ndk/27.2.12479018
       # Cap parallelism: several job containers run at once.
       MAKEFLAGS: "-j6"
       CARGO_BUILD_JOBS: "6"
@@ -49,68 +42,69 @@ jobs:
       CODEBERG_ARTIFACT_TOKEN: ${{ secrets.CODEBERG_ARTIFACT_TOKEN || secrets.CODEBERG_TOKEN }}
     steps:
       - name: Checkout
-        env:
-          TOKEN: ${{ secrets.CHECKOUT_TOKEN || vars.CHECKOUT_TOKEN || secrets.GITHUB_TOKEN }}
-        run: /ci/tools/bin/ci-checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          submodules: recursive
 
-      - name: Fetch the submodules from the mirrors
-        env:
-          # The mirror repositories require the same auth as the main one.
-          TOKEN: ${{ secrets.CHECKOUT_TOKEN || vars.CHECKOUT_TOKEN || secrets.GITHUB_TOKEN }}
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Setup Android NDK
+        uses: nttld/setup-ndk@v1
+        id: setup-ndk
+        with:
+          ndk-version: r27c
+          add-to-path: false
+
+      - name: Setup Rust (nightly)
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2026-09-23
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,riscv64-linux-android
+          components: rust-src
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+
+      - name: Install CMake
         run: |
           set -eux
-          site="https://git.nya.shirkneko.top:20003"
-
-          # The mirror repositories require the same auth as the main one, and
-          # git would just fail with "could not read Username". The GIT_CONFIG_*
-          # variables apply the header to every git command below, including
-          # the clones the submodule machinery spawns.
-          if [ -n "${TOKEN:-}" ]; then
-            set +x
-            export GIT_CONFIG_COUNT=1
-            export GIT_CONFIG_KEY_0="http.${site}/.extraHeader"
-            export GIT_CONFIG_VALUE_0="Authorization: token ${TOKEN}"
-            set -x
-          fi
-
-          # The umbrella submodule first, then its own four dependencies.
-          # --remote follows the branch configured in .gitmodules (master), so
-          # SukiSU CI always builds the latest BuiltZygisk instead of a stale
-          # gitlink pin.
-          git submodule set-url external/BuiltZygisk "${site}/NkBe/BuiltNyaZygisk.git"
-          git submodule sync -- external/BuiltZygisk
-          git submodule update --init --remote external/BuiltZygisk
-
-          cd external/BuiltZygisk
-          # Not --recursive: LSPlt carries a docs-only submodule we never build.
-          git submodule set-url loader/src/external/yukiplt "${site}/NkBe/YukiPLT.git"
-          git submodule sync
-          git submodule update --init
+          sdkmanager --install "cmake;4.1.2"
+          echo "CMAKE_BIN=$(ls -d $ANDROID_SDK_ROOT/cmake/*/bin | head -n1)" >> "$GITHUB_ENV"
 
       - name: Check toolchain
+        env:
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
         run: |
           set -eux
-          gradle --version | head -3
-          cargo ndk --version || true
-          test -d "${ANDROID_NDK_HOME}"
-          test -d /opt/android-sdk/cmake/4.1.2
-          # The job is offline: without the prewarmed cache the build cannot
-          # resolve zygiskd's dependencies, and saying so here beats a cargo
-          # error halfway through. Run scripts/host/seed-cargo-cache.sh (see
-          # CI.md).
-          test -n "$(ls "${CARGO_HOME}/registry/cache")"
-          test -d "${CARGO_HOME}/git/db"
+          java -version
+          cargo ndk --version
+          echo "NDK=$ANDROID_NDK_HOME"
 
       - name: Build BuiltZygisk
         working-directory: external/BuiltZygisk
+        env:
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
         run: |
           set -eux
-          # --build-cache reuses the CMake/Rust task outputs from earlier runs;
-          # the cache and the dependency cache both live in GRADLE_USER_HOME
-          # (/ci/tools/gradle), which the runner keeps on a persistent volume.
-          gradle --build-cache zipRelease \
-            -Porg.gradle.parallel=true \
-            -Dorg.gradle.jvmargs=-Xmx2048m
+          export PATH="$CMAKE_BIN:$PATH"
+          chmod +x ./gradlew || true
+          if [ -x ./gradlew ]; then
+            ./gradlew --build-cache zipRelease \
+              -Porg.gradle.parallel=true \
+              -Dorg.gradle.jvmargs=-Xmx2048m
+          else
+            gradle --build-cache zipRelease \
+              -Porg.gradle.parallel=true \
+              -Dorg.gradle.jvmargs=-Xmx2048m
+          fi
 
       - name: Organize artifacts
         working-directory: external/BuiltZygisk
@@ -158,17 +152,29 @@ jobs:
             ls -l "$out/$arch"
           done
 
-      - name: Upload the zygisk payloads
-        run: |
-          set -eux
-          . "${GITHUB_WORKSPACE}/.github/scripts/ci/common.sh"
-          for arch in aarch64 arm x86_64 riscv64; do
-            # Pass the files, not the directory: ci_artifact_put would copy the
-            # arch directory itself, so the artifact became
-            # builtzygisk-<arch>/<arch>/... and ksud then embedded the payload
-            # under the keys aarch64/zygiskd etc, which its own lookups never find.
-            ci_artifact_put "builtzygisk-$arch" "${GITHUB_WORKSPACE}/builtzygisk/$arch"/*
-          done
+      - name: Upload builtzygisk-aarch64
+        uses: actions/upload-artifact@v4
+        with:
+          name: builtzygisk-aarch64
+          path: builtzygisk/aarch64/*
+
+      - name: Upload builtzygisk-arm
+        uses: actions/upload-artifact@v4
+        with:
+          name: builtzygisk-arm
+          path: builtzygisk/arm/*
+
+      - name: Upload builtzygisk-x86_64
+        uses: actions/upload-artifact@v4
+        with:
+          name: builtzygisk-x86_64
+          path: builtzygisk/x86_64/*
+
+      - name: Upload builtzygisk-riscv64
+        uses: actions/upload-artifact@v4
+        with:
+          name: builtzygisk-riscv64
+          path: builtzygisk/riscv64/*
 
       - name: Write the job summary
         run: |

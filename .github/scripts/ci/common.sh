@@ -57,14 +57,16 @@ fi
 #   otherwise clone every `uses:` action from data.forgejo.org. Both are
 #   pre-seeded in the shared /ci volume, so a job needs no network.
 #
-#   Appends to $GITHUB_PATH, so it has to run before the step that uses
-#   `uses:`; a later step in the same job still picks it up.
-#
-#   Checkout is not here on purpose: a job must clone before it can read this
-#   file. The runner host provides /ci/tools/bin/ci-checkout instead, seeded by
-#   scripts/host/seed-ci-tools.sh.
+#   On GitHub-hosted runners, node and the official actions are already
+#   available, so this becomes a no-op (and we don't require /ci).
 ci_provide_node() {
 	local found="" dir action
+
+	# GitHub-hosted runners already have node on PATH.
+	if command -v node >/dev/null 2>&1 && [ ! -d /ci/tools/actions ]; then
+		echo "node already available: $(command -v node)"
+		return 0
+	fi
 
 	for dir in /opt/acttoolcache/node/*/x64/bin /ci/tools/node/bin; do
 		if [ -x "$dir/node" ]; then
@@ -73,16 +75,23 @@ ci_provide_node() {
 			break
 		fi
 	done
-	[ -n "$found" ] || {
-		echo "node not found (tool cache and /ci/tools/node)" >&2
-		return 1
-	}
+	if [ -n "$found" ] && [ -d /ci/tools/actions ]; then
+		mkdir -p "$GITHUB_WORKSPACE/.ci-actions"
+		for action in upload-artifact download-artifact; do
+			rm -rf "$GITHUB_WORKSPACE/.ci-actions/$action"
+			cp -a "/ci/tools/actions/$action" "$GITHUB_WORKSPACE/.ci-actions/$action"
+		done
+		return 0
+	fi
 
-	mkdir -p "$GITHUB_WORKSPACE/.ci-actions"
-	for action in upload-artifact download-artifact; do
-		rm -rf "$GITHUB_WORKSPACE/.ci-actions/$action"
-		cp -a "/ci/tools/actions/$action" "$GITHUB_WORKSPACE/.ci-actions/$action"
-	done
+	# Fallback: if node exists, accept it even without /ci actions.
+	if command -v node >/dev/null 2>&1; then
+		echo "node available, no local /ci actions to install"
+		return 0
+	fi
+
+	echo "node not found (tool cache and /ci/tools/node)" >&2
+	return 1
 }
 
 # ci_artifact_path NAME -> absolute directory for one artifact

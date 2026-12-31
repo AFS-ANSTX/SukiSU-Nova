@@ -45,12 +45,12 @@ jobs:
   publish-manager:
     name: publish-manager
     if: ${{ inputs.publish }}
-    runs-on: android
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        env:
-          TOKEN: ${{ secrets.CHECKOUT_TOKEN || vars.CHECKOUT_TOKEN || secrets.GITHUB_TOKEN }}
-        run: /ci/tools/bin/ci-checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Check toolchain
         run: |
@@ -91,24 +91,8 @@ jobs:
           . "${GITHUB_WORKSPACE}/.github/scripts/ci/common.sh"
           ci_provide_node
       - name: Download APKs
-        id: download_apks
         if: ${{ inputs.publish }}
-        continue-on-error: true
-        env:
-          TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          ARTIFACTS_RUN: ${{ inputs.artifacts_run }}
-          # Codeberg release assets are downloaded anonymously; only the
-          # repository matters.
-          CODEBERG_ARTIFACT_REPO: ${{ vars.CODEBERG_ARTIFACT_REPO || 'zako_nya/SukiSU-CI' }}
-          CODEBERG_ARTIFACT_TOKEN: ${{ secrets.CODEBERG_ARTIFACT_TOKEN || secrets.CODEBERG_TOKEN }}
-        run: |
-          set -eux
-          . "${GITHUB_WORKSPACE}/.github/scripts/ci/common.sh"
-          ci_download_artifact sukisu-manager "${GITHUB_WORKSPACE}/apks/Manager" "${ARTIFACTS_RUN:-}"
-
-      - name: Download APKs (Forgejo fallback)
-        if: inputs.publish && steps.download_apks.outcome == 'failure' && inputs.artifacts_run == ''
-        uses: ./.ci-actions/download-artifact
+        uses: actions/download-artifact@v4
         with:
           name: sukisu-manager
           path: apks/Manager

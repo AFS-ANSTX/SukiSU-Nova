@@ -25,12 +25,12 @@ on:
 
 jobs:
   shellcheck:
-    runs-on: base
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        env:
-          TOKEN: ${{ secrets.CHECKOUT_TOKEN || vars.CHECKOUT_TOKEN || secrets.GITHUB_TOKEN }}
-        run: /ci/tools/bin/ci-checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Check toolchain
         run: shellcheck --version | head -2

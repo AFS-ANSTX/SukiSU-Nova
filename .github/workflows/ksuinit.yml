@@ -18,8 +18,6 @@ jobs:
     name: kuinit
     runs-on: ${{ inputs.os }}
     env:
-      CARGO_HOME: /ci/tools/cargo
-      RUSTUP_HOME: /usr/local/rustup
       # Same reason as MAKEFLAGS in ddk-lkm: cap per-job parallelism.
       CARGO_BUILD_JOBS: "6"
       # Artifacts travel through Codeberg; without a token they stay on /ci only.
@@ -28,20 +26,40 @@ jobs:
       CODEBERG_ARTIFACT_TOKEN: ${{ secrets.CODEBERG_ARTIFACT_TOKEN || secrets.CODEBERG_TOKEN }}
     steps:
       - name: Checkout
-        env:
-          TOKEN: ${{ secrets.CHECKOUT_TOKEN || vars.CHECKOUT_TOKEN || secrets.GITHUB_TOKEN }}
-        run: /ci/tools/bin/ci-checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+
+      - name: Setup Rust nightly (for riscv64)
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2026-09-23
+          targets: riscv64-linux-android
+          components: rust-src
+
+      - name: Setup Android NDK
+        uses: nttld/setup-ndk@v1
+        id: setup-ndk
+        with:
+          ndk-version: r26d
+          add-to-path: false
 
       - name: Check toolchain
+        env:
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
         run: |
           set -eux
+          cargo --version
           rustup toolchain list
-          rustup target list --installed
           test -x "${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"
 
       # All four targets build the same way, so one loop replaces four copies of
-      # the same build-and-upload pair. Two things differ per target, and both
-      # are data here:
+      # the same build. Two things differ per target, and both are data here:
       #
       #   riscv64 needs the pinned nightly with -Z build-std, because no
       #   prebuilt std ships for that target, and it alone links against API 35.
@@ -52,9 +70,10 @@ jobs:
       #
       #   <triple> <api level> <artifact name> <clang-rt ABI suffix>
       - name: Build ksuinit for every target
+        env:
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
         run: |
           set -eux
-          . "${GITHUB_WORKSPACE}/.github/scripts/ci/common.sh"
 
           targets=(
             "aarch64-linux-android 26 ksuinit-aarch64 aarch64"
@@ -63,6 +82,7 @@ jobs:
             "riscv64-linux-android 35 ksuinit-riscv64 riscv64"
           )
 
+          mkdir -p "${GITHUB_WORKSPACE}/out/ksuinit"
           for spec in "${targets[@]}"; do
             read -r triple api artifact abi <<<"$spec"
             echo "=== ${triple} (API ${api}) ==="
@@ -83,8 +103,33 @@ jobs:
                 ;;
             esac
 
-            ci_artifact_put "$artifact" "target/${triple}/release/ksuinit"
+            mkdir -p "${GITHUB_WORKSPACE}/out/${artifact}"
+            cp "target/${triple}/release/ksuinit" "${GITHUB_WORKSPACE}/out/${artifact}/ksuinit"
           done
+
+      - name: Upload ksuinit-aarch64
+        uses: actions/upload-artifact@v4
+        with:
+          name: ksuinit-aarch64
+          path: out/ksuinit-aarch64/ksuinit
+
+      - name: Upload ksuinit-arm
+        uses: actions/upload-artifact@v4
+        with:
+          name: ksuinit-arm
+          path: out/ksuinit-arm/ksuinit
+
+      - name: Upload ksuinit-x86_64
+        uses: actions/upload-artifact@v4
+        with:
+          name: ksuinit-x86_64
+          path: out/ksuinit-x86_64/ksuinit
+
+      - name: Upload ksuinit-riscv64
+        uses: actions/upload-artifact@v4
+        with:
+          name: ksuinit-riscv64
+          path: out/ksuinit-riscv64/ksuinit
 
       - name: Write the job summary
         run: |

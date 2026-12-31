@@ -45,17 +45,15 @@ jobs:
         target: ${{ fromJson(inputs.targets_json) }}
     runs-on: ubuntu-latest
     env:
-      CARGO_HOME: /ci/tools/cargo
-      RUSTUP_HOME: /usr/local/rustup
       # Artifacts travel through Codeberg; without a token they stay on /ci only.
       CODEBERG_TOKEN: ${{ secrets.CODEBERG_TOKEN }}
       CODEBERG_ARTIFACT_REPO: ${{ vars.CODEBERG_ARTIFACT_REPO || 'zako_nya/SukiSU-CI' }}
       CODEBERG_ARTIFACT_TOKEN: ${{ secrets.CODEBERG_ARTIFACT_TOKEN || secrets.CODEBERG_TOKEN }}
     steps:
       - name: Checkout
-        env:
-          TOKEN: ${{ secrets.CHECKOUT_TOKEN || vars.CHECKOUT_TOKEN || secrets.GITHUB_TOKEN }}
-        run: /ci/tools/bin/ci-checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       # Jobs may land on different runners, so artifacts are passed through
       # Forgejo instead of the per-host /ci volume.
@@ -65,18 +63,7 @@ jobs:
           . "${GITHUB_WORKSPACE}/.github/scripts/ci/common.sh"
           ci_provide_node
       - name: Download the build artifacts
-        id: download_build
-        continue-on-error: true
-        env:
-          TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -eux
-          . "${GITHUB_WORKSPACE}/.github/scripts/ci/common.sh"
-          ci_download_all_artifacts "${GITHUB_WORKSPACE}/artifacts"
-
-      - name: Download the build artifacts (Forgejo fallback)
-        if: steps.download_build.outcome == 'failure'
-        uses: ./.ci-actions/download-artifact
+        uses: actions/download-artifact@v4
         with:
           path: artifacts
 
@@ -112,12 +99,33 @@ jobs:
             echo "packed $arch: $(ls "$PWD/userspace/ksud/bin/$arch" | tr '\n' ' ')"
           done
 
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+
+      - name: Setup Rust nightly (for riscv64)
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2026-09-23
+          targets: riscv64-linux-android
+          components: rust-src
+
+      - name: Setup Android NDK
+        uses: nttld/setup-ndk@v1
+        id: setup-ndk
+        with:
+          ndk-version: r26d
+          add-to-path: false
+
       - name: Check toolchain
+        env:
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
         run: |
           set -eux
           cargo --version
           rustup toolchain list
-          rustup target list --installed
+          rustup target list --installed || true
           test -x "${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"
 
       - name: Pick cargo parallelism
@@ -129,6 +137,8 @@ jobs:
           echo "cargo -j$jobs, slots in use: $(find /ci/slots -type f | wc -l)"
 
       - name: Build ksud
+        env:
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
         run: |
           set -eux
           if [ "${GITHUB_EVENT_NAME:-}" = "pull_request" ]; then
@@ -148,11 +158,10 @@ jobs:
           fi
 
       - name: Upload ksud artifact
-        run: |
-          set -eux
-          . "${GITHUB_WORKSPACE}/.github/scripts/ci/common.sh"
-          ci_artifact_put "ksud-${{ matrix.target }}" \
-            "target/${{ matrix.target }}/release/ksud"
+        uses: actions/upload-artifact@v4
+        with:
+          name: ksud-${{ matrix.target }}
+          path: target/${{ matrix.target }}/release/ksud
 
       - name: Write the job summary
         run: |
