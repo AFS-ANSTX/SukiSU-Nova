@@ -101,8 +101,10 @@ jobs:
     needs: [build-lkm, build-ksuinit, build-ksud, manager]
     runs-on: ubuntu-latest
     env:
-      # Artifacts travel through Codeberg; without a token they stay on /ci only.
+      # Artifacts travel through Codeberg when configured; otherwise the
+      # release bundle is only uploaded as a GitHub Actions artifact.
       CODEBERG_TOKEN: ${{ secrets.CODEBERG_TOKEN }}
+      RELEASE_API_TOKEN: ${{ secrets.RELEASE_API_TOKEN || vars.RELEASE_API_TOKEN }}
       CODEBERG_REPO: ${{ vars.CODEBERG_REPO || 'zako_nya/SukiSU' }}
       CODEBERG_ARTIFACT_REPO: ${{ vars.CODEBERG_ARTIFACT_REPO || 'zako_nya/SukiSU-CI' }}
       CODEBERG_ARTIFACT_TOKEN: ${{ secrets.CODEBERG_ARTIFACT_TOKEN || secrets.CODEBERG_TOKEN }}
@@ -164,9 +166,8 @@ jobs:
           echo "release files collected in ${out}"
 
       - name: Upload the release to Codeberg
-        if: github.ref_type == 'tag'
+        if: github.ref_type == 'tag' && env.CODEBERG_TOKEN != ''
         env:
-          CODEBERG_TOKEN: ${{ secrets.CODEBERG_TOKEN }}
           CODEBERG_REPO: ${{ vars.CODEBERG_REPO || 'zako_nya/SukiSU' }}
           CODEBERG_TAG: ${{ github.ref_name }}
           CODEBERG_NAME: ${{ github.ref_name }}
@@ -223,7 +224,7 @@ jobs:
           CHAT_ID: ${{ vars.CHAT_ID || secrets.CHAT_ID }}
           TG_API_BASE: ${{ vars.TG_API_BASE || 'https://api.telegram.org' }}
           GITHUB_EVENT: ${{ toJson(github.event) }}
-          RUN_URL: https://git.nya.shirkneko.top:20003/${{ github.repository }}/actions/runs/${{ github.run_number || github.run_id }}
+          RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
           BRANCH: ${{ github.ref_name }}
         run: bash .github/scripts/ci/telegram-upload.sh
 
@@ -249,6 +250,8 @@ jobs:
   publish-release:
     needs: [assemble]
     runs-on: ubuntu-latest
+    env:
+      RELEASE_API_TOKEN: ${{ secrets.RELEASE_API_TOKEN || vars.RELEASE_API_TOKEN }}
     steps:
       # The release step calls .github/scripts/ci/forgejo-release.sh, so this job
       # needs the tree as well; it used to be one inline curl block.
@@ -260,11 +263,10 @@ jobs:
       # Nothing is uploaded here any more: the files are Codeberg release
       # assets, so this job only points the Forgejo release page at them.
       - name: Point the release page at the Codeberg assets
-        if: github.ref_type == 'tag'
+        if: github.ref_type == 'tag' && env.RELEASE_API_TOKEN != ''
         env:
-          # Dedicated token with write:repository. The built-in GITHUB_TOKEN is
-          # only a fallback: it may lack release permissions on this instance.
-          API_TOKEN: ${{ secrets.RELEASE_API_TOKEN || vars.RELEASE_API_TOKEN || secrets.GITHUB_TOKEN }}
+          # Dedicated token with write:repository for the Forgejo mirror.
+          API_TOKEN: ${{ env.RELEASE_API_TOKEN }}
           CODEBERG_REPO: ${{ vars.CODEBERG_REPO || 'zako_nya/SukiSU' }}
           CODEBERG_WEB: ${{ vars.CODEBERG_WEB || 'https://codeberg.org' }}
         run: |

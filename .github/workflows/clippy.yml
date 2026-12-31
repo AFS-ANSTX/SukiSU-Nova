@@ -1,8 +1,6 @@
 name: Clippy check
 
-# Self-hosted runner variant. actions/checkout, Swatinem/rust-cache and
-# nttld/setup-ndk are replaced with plain scripts; rustup and the NDK are cached
-# under /ci/tools on the runner host so repeat runs skip the downloads.
+# Runs clippy for the Android targets ksud is built for.
 on:
   workflow_dispatch:
   push:

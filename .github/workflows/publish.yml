@@ -46,6 +46,10 @@ jobs:
     name: publish-manager
     if: ${{ inputs.publish }}
     runs-on: ubuntu-latest
+    env:
+      CODEBERG_TOKEN: ${{ secrets.CODEBERG_TOKEN }}
+      RELEASE_API_TOKEN: ${{ secrets.RELEASE_API_TOKEN || vars.RELEASE_API_TOKEN }}
+      CI_ARTIFACT_ROOT: ${{ github.workspace }}/.ci-artifacts
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -55,7 +59,7 @@ jobs:
       - name: Check toolchain
         run: |
           set -eux
-          apksigner --version
+          apksigner --version || true
           python3 --version
 
       # One channel per branch. main owns `manager-ci` because the manager's CI
@@ -85,11 +89,19 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "release channel: manager-${channel} (${title})"
 
-      - name: Provide node and the action sources
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Setup Android SDK (apksigner)
         run: |
           set -eux
-          . "${GITHUB_WORKSPACE}/.github/scripts/ci/common.sh"
-          ci_provide_node
+          bash .github/scripts/ci/setup-android-sdk.sh \
+            "build-tools;37.0.0" "platform-tools"
+          echo "$ANDROID_HOME/build-tools/37.0.0" >> "$GITHUB_PATH"
+
       - name: Download APKs
         if: ${{ inputs.publish }}
         uses: actions/download-artifact@v4
@@ -106,12 +118,31 @@ jobs:
           PROD_KEY_PASSWORD: ${{ vars.KEY_PASSWORD || secrets.KEY_PASSWORD }}
         run: |
           set -eu
-          test -n "$PROD_KEYSTORE"
-          echo "$PROD_KEYSTORE" | base64 -d > key.jks
-          echo "SIGN_KEYSTORE_FILE=key.jks" >> "$GITHUB_ENV"
-          echo "SIGN_KEY_ALIAS=$PROD_KEY_ALIAS" >> "$GITHUB_ENV"
-          echo "SIGN_KEYSTORE_PASSWORD=$PROD_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
-          echo "SIGN_KEY_PASSWORD=$PROD_KEY_PASSWORD" >> "$GITHUB_ENV"
+          if [ -n "$PROD_KEYSTORE" ]; then
+            echo "$PROD_KEYSTORE" | base64 -d > key.jks
+            echo "SIGN_KEYSTORE_FILE=key.jks" >> "$GITHUB_ENV"
+            echo "SIGN_KEY_ALIAS=$PROD_KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "SIGN_KEYSTORE_PASSWORD=$PROD_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "SIGN_KEY_PASSWORD=$PROD_KEY_PASSWORD" >> "$GITHUB_ENV"
+          else
+            echo "No signing key configured; generating temporary CI key."
+            KEYSTORE_PASSWORD=$(openssl rand -hex 16)
+            KEY_PASSWORD=$(openssl rand -hex 16)
+            keytool -genkeypair \
+              -alias ci-key \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 1 \
+              -storepass "$KEYSTORE_PASSWORD" \
+              -keypass "$KEY_PASSWORD" \
+              -dname "CN=KernelSU CI Build" \
+              -storetype JKS \
+              -keystore key.jks
+            echo "SIGN_KEYSTORE_FILE=key.jks" >> "$GITHUB_ENV"
+            echo "SIGN_KEY_ALIAS=ci-key" >> "$GITHUB_ENV"
+            echo "SIGN_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "SIGN_KEY_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
+          fi
 
       - name: Split and sign by architecture
         if: ${{ inputs.publish }}
@@ -148,6 +179,13 @@ jobs:
           echo "APK_VERSION_CODE=${code}" >> "$GITHUB_ENV"
           echo "version code: ${code} (from ${base})"
 
+      - name: Upload split APKs
+        if: ${{ inputs.publish }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: manager-ci-apks
+          path: apks/split/*.apk
+
       - name: Publish rolling build on /ci
         if: ${{ inputs.publish && steps.channel.outputs.publish == 'true' }}
         run: |
@@ -156,7 +194,7 @@ jobs:
           test -n "$(find apks/split -type f -name '*.apk' -print -quit)"
           tag='${{ steps.channel.outputs.tag }}'
           title='${{ steps.channel.outputs.title }}'
-          published="${CI_ARTIFACT_ROOT}/${tag}/${GITHUB_SHA}"
+          published="${CI_ARTIFACT_ROOT:-${GITHUB_WORKSPACE}/.ci-artifacts}/${tag}/${GITHUB_SHA}"
           mkdir -p "$published"
           cp -f apks/split/*.apk "$published"/
           {
@@ -174,9 +212,8 @@ jobs:
       # of the asset name and downloads that APK, so there is no manifest and
       # no second transport in this path.
       - name: Publish the signed manager release
-        if: ${{ inputs.publish && steps.channel.outputs.publish == 'true' }}
+        if: ${{ inputs.publish && steps.channel.outputs.publish == 'true' && env.CODEBERG_TOKEN != '' }}
         env:
-          CODEBERG_TOKEN: ${{ secrets.CODEBERG_TOKEN }}
           CODEBERG_REPO: ${{ vars.CODEBERG_REPO || 'zako_nya/SukiSU' }}
           CODEBERG_TAG: ${{ steps.channel.outputs.tag }}
           CODEBERG_ASSETS_DIR: apks/split
@@ -231,11 +268,10 @@ jobs:
       # Consequence: the manager's Forgejo update source has no APK to offer for
       # this tag; its built-in Codeberg release source does.
       - name: Point the release at the Codeberg assets
-        if: ${{ inputs.publish && steps.channel.outputs.publish == 'true' }}
+        if: ${{ inputs.publish && steps.channel.outputs.publish == 'true' && env.RELEASE_API_TOKEN != '' }}
         env:
-          # Dedicated token with write:repository. The built-in GITHUB_TOKEN is
-          # only a fallback: it may lack release permissions on this instance.
-          API_TOKEN: ${{ secrets.RELEASE_API_TOKEN || vars.RELEASE_API_TOKEN || secrets.GITHUB_TOKEN }}
+          # Dedicated token with write:repository for the Forgejo mirror.
+          API_TOKEN: ${{ env.RELEASE_API_TOKEN }}
           CODEBERG_REPO: ${{ vars.CODEBERG_REPO || 'zako_nya/SukiSU' }}
           CODEBERG_WEB: ${{ vars.CODEBERG_WEB || 'https://codeberg.org' }}
           RELEASE_TAG: ${{ steps.channel.outputs.tag }}
@@ -272,6 +308,6 @@ jobs:
           BOT_TOKEN: ${{ vars.BOT_TOKEN || secrets.BOT_TOKEN }}
           TG_API_BASE: ${{ vars.TG_API_BASE || 'https://api.telegram.org' }}
           GITHUB_EVENT: ${{ toJson(github.event) }}
-          RUN_URL: https://git.nya.shirkneko.top:20003/${{ github.repository }}/actions/runs/${{ github.run_number || github.run_id }}
+          RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
           BRANCH: ${{ github.ref_name }}
         run: bash .github/scripts/ci/telegram-upload.sh

@@ -53,8 +53,11 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Setup Android SDK and CMake
+        run: |
+          set -eux
+          bash .github/scripts/ci/setup-android-sdk.sh "cmake;4.1.2"
+          echo "CMAKE_BIN=$(ls -d "$ANDROID_SDK_ROOT"/cmake/*/bin | head -n1)" >> "$GITHUB_ENV"
 
       - name: Setup Android NDK
         uses: nttld/setup-ndk@v1
@@ -67,17 +70,11 @@ jobs:
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: nightly-2026-09-23
-          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,riscv64-linux-android
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
           components: rust-src
 
       - name: Install cargo-ndk
         run: cargo install cargo-ndk --locked
-
-      - name: Install CMake
-        run: |
-          set -eux
-          sdkmanager --install "cmake;4.1.2"
-          echo "CMAKE_BIN=$(ls -d $ANDROID_SDK_ROOT/cmake/*/bin | head -n1)" >> "$GITHUB_ENV"
 
       - name: Check toolchain
         env:

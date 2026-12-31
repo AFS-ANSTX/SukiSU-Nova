@@ -85,12 +85,6 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Provide node and the action sources
-        run: |
-          set -eux
-          . "${GITHUB_WORKSPACE}/.github/scripts/ci/common.sh"
-          ci_provide_node
-
       - name: Set artifact name
         id: determine
         run: echo "title=Manager" >> "$GITHUB_OUTPUT"
@@ -107,16 +101,40 @@ jobs:
 
       - name: Write key
         if: inputs.keystore == ''
+        env:
+          PROD_KEYSTORE: ${{ vars.KEYSTORE || secrets.KEYSTORE }}
+          PROD_KEYSTORE_PASSWORD: ${{ vars.KEYSTORE_PASSWORD || secrets.KEYSTORE_PASSWORD }}
+          PROD_KEY_ALIAS: ${{ vars.KEY_ALIAS || secrets.KEY_ALIAS }}
+          PROD_KEY_PASSWORD: ${{ vars.KEY_PASSWORD || secrets.KEY_PASSWORD }}
         run: |
-          if [ ! -z "${{ vars.KEYSTORE || secrets.KEYSTORE }}" ]; then
+          if [ -n "$PROD_KEYSTORE" ]; then
             {
-              echo KEYSTORE_PASSWORD='${{ vars.KEYSTORE_PASSWORD || secrets.KEYSTORE_PASSWORD }}'
-              echo KEY_ALIAS='${{ vars.KEY_ALIAS || secrets.KEY_ALIAS }}'
-              echo KEY_PASSWORD='${{ vars.KEY_PASSWORD || secrets.KEY_PASSWORD }}'
-              echo KEYSTORE_FILE='key.jks'
+              echo "KEYSTORE_PASSWORD=$PROD_KEYSTORE_PASSWORD"
+              echo "KEY_ALIAS=$PROD_KEY_ALIAS"
+              echo "KEY_PASSWORD=$PROD_KEY_PASSWORD"
+              echo "KEYSTORE_FILE=key.jks"
             } >> gradle.properties
-
-            echo "${{ vars.KEYSTORE || secrets.KEYSTORE }}" | base64 -d > key.jks
+            echo "$PROD_KEYSTORE" | base64 -d > key.jks
+          else
+            echo "No production keystore configured; generating temporary CI key."
+            KEYSTORE_PASSWORD=$(openssl rand -hex 16)
+            KEY_PASSWORD=$(openssl rand -hex 16)
+            keytool -genkeypair \
+              -alias ci-key \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 1 \
+              -storepass "$KEYSTORE_PASSWORD" \
+              -keypass "$KEY_PASSWORD" \
+              -dname "CN=KernelSU CI Build" \
+              -storetype JKS \
+              -keystore key.jks
+            {
+              echo "KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD"
+              echo "KEY_ALIAS=ci-key"
+              echo "KEY_PASSWORD=$KEY_PASSWORD"
+              echo "KEYSTORE_FILE=key.jks"
+            } >> gradle.properties
           fi
 
       - name: Write PR key
@@ -129,22 +147,40 @@ jobs:
           echo "$PR_KEYSTORE" | base64 -d > pr-key.jks
 
           {
-            echo KEYSTORE_PASSWORD="$PR_KEYSTORE_PASSWORD"
-            echo KEY_ALIAS='pr-key'
-            echo KEY_PASSWORD="$PR_KEY_PASSWORD"
-            echo KEYSTORE_FILE='pr-key.jks'
+            echo "KEYSTORE_PASSWORD=$PR_KEYSTORE_PASSWORD"
+            echo "KEY_ALIAS=pr-key"
+            echo "KEY_PASSWORD=$PR_KEY_PASSWORD"
+            echo "KEYSTORE_FILE=pr-key.jks"
           } >> gradle.properties
 
       # --------------------------------------------------------
       # Java / Gradle / Android SDK
       # --------------------------------------------------------
 
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Setup Android SDK, NDK & CMake
+        run: |
+          set -eux
+          bash "${GITHUB_WORKSPACE}/.github/scripts/ci/setup-android-sdk.sh" \
+            "platforms;android-37" "build-tools;37.0.0" \
+            "ndk;30.0.16248370" "cmake;3.22.1" "platform-tools"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370" >> "$GITHUB_ENV"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
       - name: Check toolchain
         run: |
           set -eux
           java -version
-          apksigner --version
           python3 --version
+          echo "ANDROID_HOME=${ANDROID_HOME:-}"
+          echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-}"
 
       - name: Download ksud artifacts
         uses: actions/download-artifact@v4
@@ -308,18 +344,25 @@ jobs:
         id: determine
         run: echo "title=Manager" >> "$GITHUB_OUTPUT"
 
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Setup Android SDK (apksigner)
+        run: |
+          set -eux
+          bash .github/scripts/ci/setup-android-sdk.sh \
+            "build-tools;37.0.0" "platform-tools"
+          echo "$ANDROID_HOME/build-tools/37.0.0" >> "$GITHUB_PATH"
+
       - name: Check toolchain
         run: |
           set -eux
           java -version
-          apksigner --version
           python3 --version
-
-      - name: Provide node and the action sources
-        run: |
-          set -eux
-          . "${GITHUB_WORKSPACE}/.github/scripts/ci/common.sh"
-          ci_provide_node
+          apksigner --version || true
       - name: Download the build artifacts
         uses: actions/download-artifact@v4
         with:
@@ -403,25 +446,35 @@ jobs:
         run: |
           set -eu
           if [ -n "$PR_KEYSTORE" ]; then
-
             echo "$PR_KEYSTORE" | base64 -d > pr-key.jks
-
             echo "SIGN_KEYSTORE_FILE=pr-key.jks" >> "$GITHUB_ENV"
             echo "SIGN_KEY_ALIAS=pr-key" >> "$GITHUB_ENV"
             echo "SIGN_KEYSTORE_PASSWORD=$PR_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
             echo "SIGN_KEY_PASSWORD=$PR_KEY_PASSWORD" >> "$GITHUB_ENV"
-
-          else
-
-            test -n "$PROD_KEYSTORE"
-
+          elif [ -n "$PROD_KEYSTORE" ]; then
             echo "$PROD_KEYSTORE" | base64 -d > key.jks
-
             echo "SIGN_KEYSTORE_FILE=key.jks" >> "$GITHUB_ENV"
             echo "SIGN_KEY_ALIAS=$PROD_KEY_ALIAS" >> "$GITHUB_ENV"
             echo "SIGN_KEYSTORE_PASSWORD=$PROD_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
             echo "SIGN_KEY_PASSWORD=$PROD_KEY_PASSWORD" >> "$GITHUB_ENV"
-
+          else
+            echo "No signing key configured; generating temporary CI key."
+            KEYSTORE_PASSWORD=$(openssl rand -hex 16)
+            KEY_PASSWORD=$(openssl rand -hex 16)
+            keytool -genkeypair \
+              -alias ci-key \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 1 \
+              -storepass "$KEYSTORE_PASSWORD" \
+              -keypass "$KEY_PASSWORD" \
+              -dname "CN=KernelSU CI Build" \
+              -storetype JKS \
+              -keystore key.jks
+            echo "SIGN_KEYSTORE_FILE=key.jks" >> "$GITHUB_ENV"
+            echo "SIGN_KEY_ALIAS=ci-key" >> "$GITHUB_ENV"
+            echo "SIGN_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "SIGN_KEY_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
           fi
 
       # --------------------------------------------------------
